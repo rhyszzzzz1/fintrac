@@ -546,37 +546,49 @@ class BusinessRelationshipService {
     const conn = await this.pool.getConnection();
     try {
       const actor = await this.resolveCompanyContext(conn, { actorUserId });
-      const onlyActive = options.onlyActive === true;
-      const status = this.text(options.status);
-      const params = [actor.company_id, actor.company_id, actor.profile_id, actor.profile_id];
-      let statusClause = "";
-      if (onlyActive) {
-        statusClause = ` AND br.relationship_status = 'accepted'`;
-      } else if (status) {
-        statusClause = ` AND br.relationship_status = ?`;
-        params.push(status);
-      }
-
       const rows = await this.queryAll(
         conn,
-        `SELECT br.*
+        `SELECT
+            br.id,
+            br.company_id,
+            br.counterparty_id,
+            br.relationship_type,
+            br.created_at,
+            cp.display_name AS counterparty_name
            FROM business_relationships br
-          WHERE (
-                  br.buyer_company_id = ?
-               OR br.seller_company_id = ?
-               OR br.buyer_profile_id = ?
-               OR br.seller_profile_id = ?
-                )
-            ${statusClause}
-          ORDER BY br.updated_at DESC`,
-        params
+           LEFT JOIN counterparties cp ON cp.id = br.counterparty_id
+          WHERE br.company_id = ?
+          ORDER BY br.created_at DESC`,
+        [actor.company_id]
       );
 
-      const hydrated = [];
-      for (const row of rows) {
-        hydrated.push(await this.hydrateRelationship(conn, row, actor.company_id, actor.profile_id));
-      }
-      return hydrated;
+      const actorName = actor.display_name || actor.profile_id || actor.company_id || "You";
+      return rows.map((row) => {
+        const relationshipType = String(row.relationship_type || "").toLowerCase();
+        const viewer_role = /vendor|supplier|seller/.test(relationshipType) ? "buyer" : "seller";
+        const counterpartyName = row.counterparty_name || row.counterparty_id || "Counterparty";
+
+        return {
+          id: row.id,
+          company_id: row.company_id,
+          counterparty_id: row.counterparty_id,
+          relationship_type: row.relationship_type,
+          relationship_status: "accepted",
+          created_at: row.created_at,
+          updated_at: row.created_at,
+          created_by_user_id: actor.profile_id,
+          buyer_company_id: viewer_role === "buyer" ? actor.company_id : null,
+          seller_company_id: viewer_role === "seller" ? actor.company_id : null,
+          buyer_profile_id: viewer_role === "buyer" ? actor.profile_id : null,
+          seller_profile_id: viewer_role === "seller" ? actor.profile_id : null,
+          counterparty_company_id: row.counterparty_id,
+          counterparty_profile_id: null,
+          counterparty_name: counterpartyName,
+          buyer_name: viewer_role === "buyer" ? actorName : counterpartyName,
+          seller_name: viewer_role === "seller" ? actorName : counterpartyName,
+          viewer_role,
+        };
+      });
     } finally {
       conn.release();
     }

@@ -11,7 +11,9 @@
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
     "preview": "vite preview",
-    "poster:pdf": "node scripts/render-poster-a1.mjs"
+    "poster:pdf": "node scripts/render-poster-a1.mjs",
+    "seed:demo": "node scripts/seedDemoData.js",
+    "seed:demo:dry-run": "node scripts/seedDemoData.js --dry-run"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",

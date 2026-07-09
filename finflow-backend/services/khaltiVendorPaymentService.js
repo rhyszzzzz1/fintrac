@@ -74,6 +74,28 @@ class KhaltiVendorPaymentService {
     return Math.round(this.money(amount) * 100);
   }
 
+  // mysql2 returns DATE columns as JS Date objects; String(d) yields
+  // "Fri May 29 2026 ..." which MySQL rejects. Normalise to YYYY-MM-DD
+  // using local-time parts so the day matches what the user originally picked.
+  toIsoDate(value) {
+    if (value == null || value === "") return null;
+    if (value instanceof Date) {
+      if (Number.isNaN(value.getTime())) return null;
+      const y = value.getFullYear();
+      const m = String(value.getMonth() + 1).padStart(2, "0");
+      const d = String(value.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    }
+    const s = String(value).trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+    const parsed = new Date(s);
+    if (Number.isNaN(parsed.getTime())) return null;
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, "0");
+    const d = String(parsed.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+
   parseKhaltiError(text) {
     try {
       const j = JSON.parse(text);
@@ -343,7 +365,7 @@ class KhaltiVendorPaymentService {
         {
           type: "outgoing",
           amount: this.money(session.amount),
-          date: String(session.payment_date).slice(0, 10),
+          date: this.toIsoDate(session.payment_date),
           method: "wallet",
           bank_account_id: null,
           vendor_id: session.vendor_id,

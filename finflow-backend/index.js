@@ -68,7 +68,7 @@ const { createAuditRequestMiddleware } = require("./middleware/auditRequestMiddl
 const { instrumentLegacyWriteGuards } = require("./utils/legacyWriteGuard");
 
 const rootEnvPath = path.join(__dirname, "../.env");
-dotenv.config({ path: rootEnvPath });
+dotenv.config({ path: rootEnvPath, override: true });
 // Prefer PORT from .env over a stale parent-shell PORT (common when dev shells export PORT=5001, etc.)
 try {
     const parsed = dotenv.parse(fs.readFileSync(rootEnvPath, "utf8"));
@@ -278,7 +278,7 @@ const db = mysql.createConnection({
     host: process.env.DB_HOST || "localhost",
     user: process.env.DB_USER || "root",
     password: process.env.DB_PASSWORD || "",
-    database: process.env.DB_NAME || "finflowdb",
+    database: process.env.DB_NAME || "finflow",
     multipleStatements: true,
 });
 
@@ -286,7 +286,7 @@ const accountingPool = mysqlPromise.createPool({
     host: process.env.DB_HOST || "localhost",
     user: process.env.DB_USER || "root",
     password: process.env.DB_PASSWORD || "",
-    database: process.env.DB_NAME || "finflowdb",
+    database: process.env.DB_NAME || "finflow",
     waitForConnections: true,
     connectionLimit: 5,
     queueLimit: 0,
@@ -1648,18 +1648,17 @@ app.get("/api/reports", authenticate, (req, res) => {
                                                             FROM (
                                                                 SELECT
                                                                     sm.item_id,
-                                                                    COALESCE(SUM(sm.quantity_delta),0) AS qty,
+                                                                    COALESCE(SUM(sm.quantity),0) AS qty,
                                                                     COALESCE(
                                                                         CASE
-                                                                            WHEN SUM(CASE WHEN sm.quantity_delta > 0 THEN sm.quantity_delta ELSE 0 END) > 0
-                                                                            THEN SUM(CASE WHEN sm.quantity_delta > 0 THEN COALESCE(sm.total_cost, sm.unit_cost * sm.quantity_delta, 0) ELSE 0 END)
-                                                                                     / SUM(CASE WHEN sm.quantity_delta > 0 THEN sm.quantity_delta ELSE 0 END)
+                                                                            WHEN SUM(CASE WHEN sm.quantity > 0 THEN sm.quantity ELSE 0 END) > 0
+                                                                            THEN 0
                                                                             ELSE 0
                                                                         END,
                                                                         0
                                                                     ) AS wac
                                                                 FROM stock_movements sm
-                                                                WHERE sm.company_id=?
+                                                                WHERE sm.user_id=?
                                                                 GROUP BY sm.item_id
                                                             ) s`,
         invoiceCount: `SELECT COUNT(*) AS val FROM invoices WHERE user_id=?`,
@@ -1951,19 +1950,18 @@ app.get("/api/dashboard/stats", authenticate, (req, res) => {
                                                             WHERE x.outstanding > 0`,
                 inventoryValue: `SELECT COALESCE(SUM(s.qty * s.wac),0) AS val
                                                  FROM (
-                                                     SELECT sm.item_id,
-                                                                    COALESCE(SUM(sm.quantity_delta),0) AS qty,
+                                                                SELECT sm.item_id,
+                                                                    COALESCE(SUM(sm.quantity),0) AS qty,
                                                                     COALESCE(
                                                                         CASE
-                                                                            WHEN SUM(CASE WHEN sm.quantity_delta > 0 THEN sm.quantity_delta ELSE 0 END) > 0
-                                                                            THEN SUM(CASE WHEN sm.quantity_delta > 0 THEN COALESCE(sm.total_cost, sm.unit_cost * sm.quantity_delta, 0) ELSE 0 END)
-                                                                                     / SUM(CASE WHEN sm.quantity_delta > 0 THEN sm.quantity_delta ELSE 0 END)
+                                                                            WHEN SUM(CASE WHEN sm.quantity > 0 THEN sm.quantity ELSE 0 END) > 0
+                                                                            THEN 0
                                                                             ELSE 0
                                                                         END,
                                                                         0
                                                                     ) AS wac
                                                      FROM stock_movements sm
-                                                     WHERE sm.company_id=?
+                                                             WHERE sm.user_id=?
                                                      GROUP BY sm.item_id
                                                  ) s`,
         inventoryCount: "SELECT COUNT(*) AS val FROM inventory WHERE user_id=?",
@@ -2079,7 +2077,7 @@ app.get("/api/clients/sales", authenticate, (req, res) => {
            ON si.user_id = c.user_id
           AND (
             si.counterparty_id = c.counterparty_id
-            OR (c.counterparty_id IS NULL AND si.customer_name = c.client_name)
+                        OR (c.counterparty_id IS NULL AND si.client_name = c.client_name)
           )
          WHERE c.user_id = ?
          GROUP BY c.id, c.counterparty_id, c.linked_profile_id, c.client_name, c.email, c.phone
@@ -2253,7 +2251,7 @@ app.get("/api/clients/vendors", authenticate, (req, res) => {
            ON pb.user_id = v.user_id
           AND (
             pb.counterparty_id = v.counterparty_id
-            OR (v.counterparty_id IS NULL AND pb.vendor_name = v.vendor_name)
+                        OR (v.counterparty_id IS NULL AND pb.vendor_name = v.vendor_name)
           )
          WHERE v.user_id = ?
          GROUP BY v.id, v.counterparty_id, v.linked_profile_id, v.vendor_name, v.email, v.phone

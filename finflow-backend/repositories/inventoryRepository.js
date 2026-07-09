@@ -115,11 +115,11 @@ class InventoryRepository {
        LEFT JOIN items itm
          ON itm.id = inv.item_id
        LEFT JOIN (
-         SELECT company_id, item_id, COALESCE(SUM(quantity_delta), 0) AS current_stock
+         SELECT user_id, item_id, COALESCE(SUM(quantity), 0) AS current_stock
          FROM stock_movements
-         GROUP BY company_id, item_id
+         GROUP BY user_id, item_id
        ) ledger
-         ON ledger.company_id = COALESCE(itm.company_id, inv.user_id)
+         ON ledger.user_id = inv.user_id
         AND ledger.item_id = inv.item_id
        WHERE inv.user_id = ?
        ORDER BY inv.created_at DESC`,
@@ -141,11 +141,11 @@ class InventoryRepository {
        LEFT JOIN items itm
          ON itm.id = inv.item_id
        LEFT JOIN (
-         SELECT company_id, item_id, COALESCE(SUM(quantity_delta), 0) AS current_stock
+         SELECT user_id, item_id, COALESCE(SUM(quantity), 0) AS current_stock
          FROM stock_movements
-         GROUP BY company_id, item_id
+         GROUP BY user_id, item_id
        ) ledger
-         ON ledger.company_id = COALESCE(itm.company_id, inv.user_id)
+         ON ledger.user_id = inv.user_id
         AND ledger.item_id = inv.item_id
        WHERE inv.id = ? AND inv.user_id = ?`,
       [inventoryId, userId]
@@ -274,22 +274,19 @@ class InventoryRepository {
     return this.queryAll(
       `SELECT DISTINCT
           it.id,
-          it.name,
+          it.item_name AS name,
           it.sku,
           it.description,
-          it.default_purchase_price,
-          it.default_selling_price,
           ivl.vendor_sku,
-          ivl.preferred_flag,
-          ivl.last_purchase_price AS link_last_purchase_price
+          0 AS preferred_flag,
+          NULL AS link_last_purchase_price
          FROM item_vendor_links ivl
          INNER JOIN items it
            ON it.id = ivl.item_id
-          AND it.company_id = ivl.company_id
-          AND it.is_active = 1
-        WHERE ivl.company_id = ?
+          AND it.user_id = ivl.user_id
+        WHERE ivl.user_id = ?
           AND ivl.vendor_id = ?
-        ORDER BY ivl.preferred_flag DESC, it.name ASC`,
+        ORDER BY it.item_name ASC`,
       [companyId, legacyVendorId]
     );
   }
@@ -323,14 +320,19 @@ class InventoryRepository {
 
   async listItems(companyId) {
     return this.queryAll(
-      `SELECT * FROM items WHERE company_id = ? AND is_active = 1 ORDER BY name ASC`,
+      `SELECT id, user_id, item_name, sku, description, created_at, updated_at
+         FROM items
+        WHERE user_id = ?
+        ORDER BY item_name ASC`,
       [companyId]
     );
   }
 
   async findItemById(companyId, itemId) {
     return this.queryOne(
-      `SELECT * FROM items WHERE company_id = ? AND id = ? LIMIT 1`,
+      `SELECT id, user_id, item_name, sku, description, created_at, updated_at
+         FROM items
+        WHERE user_id = ? AND id = ? LIMIT 1`,
       [companyId, itemId]
     );
   }
@@ -338,132 +340,64 @@ class InventoryRepository {
   async createItemVendorLink(record) {
     await this.execute(
       `INSERT INTO item_vendor_links
-        (id, company_id, item_id, vendor_id, vendor_product_id, preferred_flag, vendor_sku, last_purchase_price, lead_time_days)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, item_id, vendor_id, vendor_sku)
+       VALUES (?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
-         preferred_flag = VALUES(preferred_flag),
-         vendor_sku = VALUES(vendor_sku),
-         last_purchase_price = VALUES(last_purchase_price),
-         lead_time_days = VALUES(lead_time_days),
-         updated_at = CURRENT_TIMESTAMP`,
+         vendor_sku = VALUES(vendor_sku)`,
       [
         record.id,
-        record.company_id,
         record.item_id,
         record.vendor_id,
-        record.vendor_product_id || null,
-        record.preferred_flag ? 1 : 0,
         record.vendor_sku || null,
-        record.last_purchase_price ?? null,
-        record.lead_time_days ?? null,
       ]
     );
 
     return this.queryOne(
       `SELECT *
          FROM item_vendor_links
-        WHERE company_id = ?
-          AND item_id = ?
-          AND vendor_id = ?
-          AND ((vendor_product_id IS NULL AND ? IS NULL) OR vendor_product_id = ?)`,
-      [
-        record.company_id,
-        record.item_id,
-        record.vendor_id,
-        record.vendor_product_id || null,
-        record.vendor_product_id || null,
-      ]
+        WHERE item_id = ?
+          AND vendor_id = ?`,
+      [record.item_id, record.vendor_id]
     );
   }
 
   async clearPreferredItemVendorLinks(companyId, itemId) {
-    await this.execute(
-      `UPDATE item_vendor_links
-          SET preferred_flag = 0,
-              updated_at = CURRENT_TIMESTAMP
-        WHERE company_id = ?
-          AND item_id = ?`,
-      [companyId, itemId]
-    );
+    return this.queryAll(`SELECT 1`, []);
   }
 
   async markPreferredItemVendorLink(companyId, itemId, linkId) {
-    await this.clearPreferredItemVendorLinks(companyId, itemId);
-    await this.execute(
-      `UPDATE item_vendor_links
-          SET preferred_flag = 1,
-              updated_at = CURRENT_TIMESTAMP
-        WHERE company_id = ?
-          AND item_id = ?
-          AND id = ?`,
-      [companyId, itemId, linkId]
-    );
-    return this.queryOne(
-      `SELECT *
-         FROM item_vendor_links
-        WHERE company_id = ?
-          AND item_id = ?
-          AND id = ?`,
-      [companyId, itemId, linkId]
-    );
+    return this.queryOne(`SELECT * FROM item_vendor_links WHERE item_id = ? AND id = ?`, [itemId, linkId]);
   }
 
   async listItemVendorLinks(companyId, itemId) {
-    const select = `SELECT
+    return this.queryAll(
+      `SELECT
           ivl.*,
           v.vendor_name,
-          v.linked_profile_id,
-          vp.product_name AS vendor_product_name,
-          vp.sku AS vendor_product_sku`;
-    const tail = `
-       LEFT JOIN vendor_products vp
-         ON vp.id = ivl.vendor_product_id
-       WHERE ivl.company_id = ?
-         AND ivl.item_id = ?
-       ORDER BY ivl.preferred_flag DESC, v.vendor_name ASC`;
-
-    if (await this.hasCompaniesTable()) {
-      return this.queryAll(
-        `${select}
-       FROM item_vendor_links ivl
-       LEFT JOIN companies c
-         ON c.id = ivl.company_id
-       JOIN vendors v
-         ON v.id = ivl.vendor_id
-        AND (
-          v.user_id = ivl.company_id
-          OR v.user_id = c.legacy_profile_id
-          OR v.user_id = c.owner_profile_id
-        )
-        ${tail}`,
-        [companyId, itemId]
-      );
-    }
-
-    // Legacy DB: `company_id` on links matches profile-scoped tenant (vendors.user_id).
-    return this.queryAll(
-      `${select}
-       FROM item_vendor_links ivl
-       JOIN vendors v
-         ON v.id = ivl.vendor_id
-        AND v.user_id = ivl.company_id
-        ${tail}`,
-      [companyId, itemId]
+          v.linked_profile_id
+         FROM item_vendor_links ivl
+         LEFT JOIN vendors v ON v.id = ivl.vendor_id
+        WHERE ivl.item_id = ?
+        ORDER BY v.vendor_name ASC`,
+      [itemId]
     );
   }
 
   async listWarehouses(companyId) {
     return this.queryAll(
-      `SELECT * FROM warehouses WHERE company_id = ? AND is_active = 1 ORDER BY is_default DESC, name ASC`,
+      `SELECT id, user_id, name, location, created_at, updated_at
+         FROM warehouses
+        WHERE user_id = ?
+        ORDER BY name ASC`,
       [companyId]
     );
   }
 
   async createWarehouse(record) {
     await this.execute(
-      `INSERT INTO warehouses (id, company_id, name, code, is_default, is_active)
-       VALUES (?, ?, ?, ?, 0, 1)`,
-      [record.id, record.company_id, record.name, record.code]
+      `INSERT INTO warehouses (id, user_id, name, location)
+       VALUES (?, ?, ?, ?)`,
+      [record.id, record.company_id, record.name, record.code || null]
     );
     return this.queryOne("SELECT * FROM warehouses WHERE id = ?", [record.id]);
   }
