@@ -301,7 +301,7 @@ class ChartOfAccountsService {
         id VARCHAR(36) PRIMARY KEY,
         company_id VARCHAR(36) NOT NULL,
         parent_account_id VARCHAR(36) NULL,
-        account_code VARCHAR(20) NOT NULL,
+        account_code VARCHAR(32) NOT NULL,
         account_name VARCHAR(150) NOT NULL,
         account_type ENUM('asset','liability','equity','income','expense') NOT NULL,
         normal_balance ENUM('debit','credit') NOT NULL,

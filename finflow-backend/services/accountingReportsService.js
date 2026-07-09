@@ -990,16 +990,16 @@ class AccountingReportsService {
           w.name AS warehouse_name,
           w.code AS warehouse_code,
           COALESCE(SUM(CASE WHEN sm.quantity_delta > 0 THEN sm.quantity_delta ELSE 0 END), 0) AS qty_in,
-          COALESCE(SUM(CASE WHEN sm.quantity < 0 THEN ABS(sm.quantity) ELSE 0 END), 0) AS qty_out,
-          COALESCE(SUM(sm.quantity), 0) AS on_hand_qty,
+          COALESCE(SUM(CASE WHEN sm.quantity_delta < 0 THEN ABS(sm.quantity_delta) ELSE 0 END), 0) AS qty_out,
+          COALESCE(SUM(sm.quantity_delta), 0) AS on_hand_qty,
           0 AS on_hand_value
        FROM stock_movements sm
        JOIN items i ON i.id = sm.item_id
        JOIN warehouses w ON w.id = sm.warehouse_id
-       WHERE sm.user_id = ?
+       WHERE sm.company_id = ?
          AND DATE(sm.created_at) <= ?
-       GROUP BY sm.item_id, i.item_name, i.sku, sm.warehouse_id, w.name, w.location
-       ORDER BY i.item_name ASC, w.name ASC`,
+       GROUP BY sm.item_id, i.name, i.sku, sm.warehouse_id, w.name, w.code
+       ORDER BY i.name ASC, w.name ASC`,
       [companyId, as_of_date]
     );
 

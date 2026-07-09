@@ -115,12 +115,11 @@ class InventoryRepository {
        LEFT JOIN items itm
          ON itm.id = inv.item_id
        LEFT JOIN (
-         SELECT user_id, item_id, COALESCE(SUM(quantity), 0) AS current_stock
+         SELECT item_id, COALESCE(SUM(quantity_delta), 0) AS current_stock
          FROM stock_movements
-         GROUP BY user_id, item_id
+         GROUP BY item_id
        ) ledger
-         ON ledger.user_id = inv.user_id
-        AND ledger.item_id = inv.item_id
+         ON ledger.item_id = inv.item_id
        WHERE inv.user_id = ?
        ORDER BY inv.created_at DESC`,
       [userId]
@@ -141,12 +140,11 @@ class InventoryRepository {
        LEFT JOIN items itm
          ON itm.id = inv.item_id
        LEFT JOIN (
-         SELECT user_id, item_id, COALESCE(SUM(quantity), 0) AS current_stock
+         SELECT item_id, COALESCE(SUM(quantity_delta), 0) AS current_stock
          FROM stock_movements
-         GROUP BY user_id, item_id
+         GROUP BY item_id
        ) ledger
-         ON ledger.user_id = inv.user_id
-        AND ledger.item_id = inv.item_id
+         ON ledger.item_id = inv.item_id
        WHERE inv.id = ? AND inv.user_id = ?`,
       [inventoryId, userId]
     );
@@ -274,19 +272,19 @@ class InventoryRepository {
     return this.queryAll(
       `SELECT DISTINCT
           it.id,
-          it.item_name AS name,
+          it.name AS name,
           it.sku,
           it.description,
           ivl.vendor_sku,
-          0 AS preferred_flag,
-          NULL AS link_last_purchase_price
+          ivl.preferred_flag,
+          ivl.last_purchase_price AS link_last_purchase_price
          FROM item_vendor_links ivl
          INNER JOIN items it
            ON it.id = ivl.item_id
-          AND it.user_id = ivl.user_id
-        WHERE ivl.user_id = ?
+          AND it.company_id = ivl.company_id
+        WHERE ivl.company_id = ?
           AND ivl.vendor_id = ?
-        ORDER BY it.item_name ASC`,
+        ORDER BY it.name ASC`,
       [companyId, legacyVendorId]
     );
   }
@@ -320,19 +318,23 @@ class InventoryRepository {
 
   async listItems(companyId) {
     return this.queryAll(
-      `SELECT id, user_id, item_name, sku, description, created_at, updated_at
+      `SELECT id, company_id AS user_id, name AS item_name, name, sku, description,
+              default_purchase_price, default_selling_price, unit_of_measure, is_active,
+              created_at, updated_at
          FROM items
-        WHERE user_id = ?
-        ORDER BY item_name ASC`,
+        WHERE company_id = ?
+        ORDER BY name ASC`,
       [companyId]
     );
   }
 
   async findItemById(companyId, itemId) {
     return this.queryOne(
-      `SELECT id, user_id, item_name, sku, description, created_at, updated_at
+      `SELECT id, company_id AS user_id, name AS item_name, name, sku, description,
+              default_purchase_price, default_selling_price, unit_of_measure, is_active,
+              created_at, updated_at
          FROM items
-        WHERE user_id = ? AND id = ? LIMIT 1`,
+        WHERE company_id = ? AND id = ? LIMIT 1`,
       [companyId, itemId]
     );
   }
@@ -340,24 +342,34 @@ class InventoryRepository {
   async createItemVendorLink(record) {
     await this.execute(
       `INSERT INTO item_vendor_links
-        (id, item_id, vendor_id, vendor_sku)
-       VALUES (?, ?, ?, ?)
+        (id, company_id, item_id, vendor_id, vendor_product_id, preferred_flag, vendor_sku, last_purchase_price, lead_time_days)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
-         vendor_sku = VALUES(vendor_sku)`,
+         vendor_product_id = VALUES(vendor_product_id),
+         preferred_flag = VALUES(preferred_flag),
+         vendor_sku = VALUES(vendor_sku),
+         last_purchase_price = VALUES(last_purchase_price),
+         lead_time_days = VALUES(lead_time_days)`,
       [
         record.id,
+        record.company_id,
         record.item_id,
         record.vendor_id,
+        record.vendor_product_id || null,
+        record.preferred_flag ? 1 : 0,
         record.vendor_sku || null,
+        record.last_purchase_price ?? null,
+        record.lead_time_days ?? null,
       ]
     );
 
     return this.queryOne(
       `SELECT *
          FROM item_vendor_links
-        WHERE item_id = ?
+        WHERE company_id = ?
+          AND item_id = ?
           AND vendor_id = ?`,
-      [record.item_id, record.vendor_id]
+      [record.company_id, record.item_id, record.vendor_id]
     );
   }
 
@@ -385,9 +397,10 @@ class InventoryRepository {
 
   async listWarehouses(companyId) {
     return this.queryAll(
-      `SELECT id, user_id, name, location, created_at, updated_at
+      `SELECT id, company_id AS user_id, name, code AS location, code, is_default, is_active,
+              created_at, updated_at
          FROM warehouses
-        WHERE user_id = ?
+        WHERE company_id = ?
         ORDER BY name ASC`,
       [companyId]
     );
@@ -395,7 +408,7 @@ class InventoryRepository {
 
   async createWarehouse(record) {
     await this.execute(
-      `INSERT INTO warehouses (id, user_id, name, location)
+      `INSERT INTO warehouses (id, company_id, name, code)
        VALUES (?, ?, ?, ?)`,
       [record.id, record.company_id, record.name, record.code || null]
     );

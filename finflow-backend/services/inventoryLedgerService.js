@@ -236,9 +236,9 @@ class InventoryLedgerService {
     const whereWarehouse = warehouseId ? "AND warehouse_id = ?" : "";
     const params = warehouseId ? [companyId, itemId, warehouseId] : [companyId, itemId];
     const rows = await this.q(
-      `SELECT COALESCE(SUM(quantity), 0) AS qty
+      `SELECT COALESCE(SUM(quantity_delta), 0) AS qty
          FROM stock_movements
-        WHERE user_id = ?
+        WHERE company_id = ?
           AND item_id = ?
           ${whereWarehouse}`,
       params,
@@ -257,14 +257,14 @@ class InventoryLedgerService {
     const rows = await this.q(
       `SELECT
           sm.*,
-          i.item_name AS item_name,
+          i.name AS item_name,
           i.sku,
           w.name AS warehouse_name,
-          w.location AS warehouse_code
+          w.code AS warehouse_code
        FROM stock_movements sm
        JOIN items i ON i.id = sm.item_id
        JOIN warehouses w ON w.id = sm.warehouse_id
-       WHERE sm.user_id = ?
+       WHERE sm.company_id = ?
          AND sm.item_id = ?
          ${whereWarehouse}
        ORDER BY sm.created_at ASC, sm.id ASC`,
@@ -273,7 +273,7 @@ class InventoryLedgerService {
 
     let runningQty = 0;
     return rows.map((row) => {
-      runningQty = this.qty(runningQty + Number(row.quantity || 0));
+      runningQty = this.qty(runningQty + Number(row.quantity_delta || 0));
       return {
         ...row,
         running_quantity: runningQty,
@@ -287,10 +287,10 @@ class InventoryLedgerService {
 
     const rows = await this.q(
       `SELECT
-          COALESCE(SUM(CASE WHEN quantity > 0 THEN quantity ELSE 0 END), 0) AS qty_in,
-          0 AS cost_in
+          COALESCE(SUM(CASE WHEN quantity_delta > 0 THEN quantity_delta ELSE 0 END), 0) AS qty_in,
+          COALESCE(SUM(CASE WHEN quantity_delta > 0 THEN total_cost ELSE 0 END), 0) AS cost_in
        FROM stock_movements
-       WHERE user_id = ?
+       WHERE company_id = ?
          AND item_id = ?
          ${whereWarehouse}`,
       params,
@@ -308,10 +308,10 @@ class InventoryLedgerService {
       const fifoRows = await this.q(
         `SELECT unit_cost
            FROM stock_movements
-          WHERE user_id = ?
+          WHERE company_id = ?
             AND item_id = ?
             ${warehouseId ? "AND warehouse_id = ?" : ""}
-            AND quantity > 0
+            AND quantity_delta > 0
           ORDER BY created_at ASC, id ASC
           LIMIT 1`,
         warehouseId ? [companyId, itemId, warehouseId] : [companyId, itemId],
@@ -397,7 +397,7 @@ class InventoryLedgerService {
       const qty = Number(line.quantity || 0);
       if (qty <= 0 || !line.item_id) continue;
 
-      const lookup = await this.q(`SELECT * FROM items WHERE id=? AND user_id=? LIMIT 1`, [line.item_id, companyId], conn);
+      const lookup = await this.q(`SELECT * FROM items WHERE id=? AND company_id=? LIMIT 1`, [line.item_id, companyId], conn);
       if (!lookup.length) {
         throw new Error(`Sale issue item not found for line: ${line.product_name || line.name || line.sku || line.item_id}`);
       }
@@ -476,7 +476,7 @@ class InventoryLedgerService {
 
     let item = null;
     if (itemId) {
-      const lookup = await this.q(`SELECT * FROM items WHERE id=? AND user_id=? LIMIT 1`, [itemId, companyId], conn);
+      const lookup = await this.q(`SELECT * FROM items WHERE id=? AND company_id=? LIMIT 1`, [itemId, companyId], conn);
       item = lookup[0] || null;
       if (!item) {
         throw new Error("Referenced inventory item was not found for purchase receipt");
@@ -699,18 +699,18 @@ class InventoryLedgerService {
     const rows = await this.q(
       `SELECT
           i.id AS item_id,
-          i.item_name AS item_name,
+          i.name AS item_name,
           i.sku,
           w.id AS warehouse_id,
           w.name AS warehouse_name,
-          COALESCE(SUM(sm.quantity), 0) AS current_stock,
-          0 AS weighted_avg_cost
+          COALESCE(SUM(sm.quantity_delta), 0) AS current_stock,
+          COALESCE(i.default_purchase_price, 0) AS weighted_avg_cost
        FROM items i
-       LEFT JOIN stock_movements sm ON sm.item_id = i.id AND sm.user_id = i.user_id
+       LEFT JOIN stock_movements sm ON sm.item_id = i.id
        LEFT JOIN warehouses w ON w.id = sm.warehouse_id
-       WHERE i.user_id = ?
-       GROUP BY i.id, i.item_name, i.sku, w.id, w.name
-       ORDER BY i.item_name ASC`,
+       WHERE i.company_id = ?
+       GROUP BY i.id, i.name, i.sku, w.id, w.name, i.default_purchase_price
+       ORDER BY i.name ASC`,
       [companyId]
     );
     return rows.map((row) => {
